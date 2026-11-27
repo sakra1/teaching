@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Turingpatronen tekenen</title>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Turingpatronen">
+<meta name="theme-color" content="#0e0f12">
+<style>
+  :root{--bg:#0e0f12;--panel:rgba(20,22,28,.9);--line:rgba(255,255,255,.1);--txt:#e9e6df;--mut:#9a978f;--acc:#f0b45a}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:14px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+  #wrap{position:fixed;inset:0}
+  canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+  #overlay{pointer-events:none}
+  #hint{position:absolute;top:max(12px,env(safe-area-inset-top));left:0;right:0;padding:0 24px;text-align:center;color:var(--mut);font-size:13px;pointer-events:none;transition:opacity .6s}
+  #hint b{color:var(--txt);font-weight:600}
+  #ruler{position:absolute;top:calc(max(12px,env(safe-area-inset-top)) + 26px);left:16px;pointer-events:none;font-size:12px;color:var(--mut);display:none}
+  #ruler .bar{height:6px;border:1.5px solid var(--acc);border-top:none;margin-top:4px}
+  #ruler b{color:var(--txt);font-weight:600}
+  #panel{position:absolute;left:50%;bottom:max(10px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(560px,calc(100% - 16px));background:var(--panel);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:16px;padding:10px;display:flex;flex-direction:column;gap:8px}
+  .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  #panel>.row:first-child{flex-wrap:nowrap}
+  .seg{display:flex;gap:4px;flex:1;min-width:0}
+  button{font:inherit;color:var(--txt);background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:10px;padding:8px 10px;cursor:pointer;white-space:nowrap}
+  button.on{background:var(--acc);color:#1b1408;border-color:var(--acc);font-weight:600}
+  .seg button{flex:1;padding:9px 4px}
+  #models button{padding:6px 4px;font-size:13px}
+  .chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+  .chips::-webkit-scrollbar{display:none}
+  .chips button{padding:6px 10px;border-radius:999px;font-size:13px}
+  .icon{width:38px;padding:8px 0;text-align:center}
+  label{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mut);flex:1;min-width:140px}
+  label span.v{color:var(--txt);font-variant-numeric:tabular-nums;width:46px;text-align:right}
+  input[type=range]{flex:1;accent-color:var(--acc);min-width:60px}
+  #more{display:none;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:8px;max-height:45vh;overflow-y:auto}
+  #more.open{display:flex}
+  .sw{width:22px;height:22px;border-radius:50%;padding:0;border:2px solid transparent}
+  .sw.on{border-color:#fff}
+  .small{font-size:12px;color:var(--mut)}
+  .gs-only,.sk-only{display:none}
+  body.gs .gs-only{display:flex} body.sk .sk-only{display:flex}
+  body.gs div.small.gs-only, body.sk div.small.sk-only{display:block}
+  #err{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:30px;text-align:center;color:var(--mut)}
+  @media (max-width:440px){ .seg button{font-size:12.5px;padding:9px 2px} .icon{width:34px} }
+</style>
+</head>
+<body class="sk">
+<div id="wrap">
+  <canvas id="gl"></canvas>
+  <canvas id="overlay"></canvas>
+  <div id="hint"><b>Teken een vorm</b> met je vinger of muis — het patroon groeit erin</div>
+  <div id="ruler">golflengte <b>λ ≈ <span id="lamv"></span></b><div class="bar" id="lambar"></div>
+    <div style="margin-top:8px">alleen dwarse strepen onder <b><span id="wcv"></span></b> breed</div><div class="bar" id="wcbar" style="border-color:#7fd1c7"></div></div>
+  <div id="err">Je browser ondersteunt geen WebGL2 met float-textures, dus de simulatie kan hier niet draaien.</div>
+
+  <div id="panel">
+    <div class="row">
+      <div class="seg" id="tools">
+        <button data-tool="lasso" class="on">✎ Vorm</button>
+        <button data-tool="paint">● Penseel</button>
+        <button data-tool="erase">◌ Gum</button>
+        <button data-tool="seed">✦ Zaaien</button>
+      </div>
+      <button class="icon" id="play" title="Pauze">❚❚</button>
+      <button class="icon" id="toggleMore" title="Meer">⋯</button>
+    </div>
+    <div class="row">
+      <div class="seg" id="models">
+        <button data-model="1" class="on">Schnakenberg (Turing)</button>
+        <button data-model="0">Gray-Scott</button>
+      </div>
+    </div>
+    <div class="chips gs-only" id="presets"></div>
+    <div class="row sk-only">
+      <label style="min-width:0">γ <input type="range" id="gamma" min="0.03" max="1" step="0.01"><span class="v" id="gammav"></span></label>
+      <button id="noise">↻ Ruis</button>
+    </div>
+    <div class="chips sk-only" id="skshapes">
+      <button data-shape="strip">Smalle strook</button>
+      <button data-shape="tail">Staart</button>
+      <button data-shape="rect">Breed vlak</button>
+      <button data-shape="circle">Cirkel</button>
+    </div>
+    <div id="more">
+      <div class="row gs-only">
+        <label>f (voeding) <input type="range" id="f" min="0.010" max="0.080" step="0.0005"><span class="v" id="fv"></span></label>
+        <label>k (afbraak) <input type="range" id="k" min="0.040" max="0.072" step="0.0005"><span class="v" id="kv"></span></label>
+      </div>
+      <div class="row sk-only">
+        <label>d (Dv/Du) <input type="range" id="dd" min="9" max="40" step="0.5"><span class="v" id="ddv"></span></label>
+      </div>
+      <div class="row">
+        <label>Snelheid <input type="range" id="speed" min="1" max="150" step="1"><span class="v" id="speedv"></span></label>
+        <label>Penseel <input type="range" id="brush" min="6" max="90" step="1" value="28"><span class="v" id="brushv"></span></label>
+      </div>
+      <div class="row">
+        <span class="small">Vormen</span>
+        <button data-shape="circle">Cirkel</button>
+        <button data-shape="heart">Hart</button>
+        <button data-shape="star">Ster</button>
+        <button data-shape="ring">Ring</button>
+        <button data-shape="strip">Strook</button>
+        <button data-shape="tail">Staart</button>
+        <button data-shape="rect">Vlak</button>
+      </div>
+      <div class="row">
+        <span class="small">Kleuren</span>
+        <div class="row" id="palettes"></div>
+        <span style="flex:1"></span>
+        <span class="small">Korrel</span>
+        <div class="seg" id="scales" style="flex:0 0 auto">
+          <button data-scale="1.6">Fijn</button>
+          <button data-scale="2.4" class="on">Normaal</button>
+          <button data-scale="3.6">Grof</button>
+        </div>
+      </div>
+      <div class="row">
+        <button id="reseed" style="flex:1">↻ Patroon opnieuw</button>
+        <button id="clear" style="flex:1">✕ Wis vorm</button>
+      </div>
+      <div class="small sk-only">Schnakenberg: ∂u/∂t = γ(a − u + u²v) + ∇²u, ∂v/∂t = γ(b − u²v) + d∇²v, met a = 0,1 en b = 0,9. De start is kleine ruis rond het evenwicht (u* = a+b, v* = b/(a+b)²), dus het patroon komt puur uit de Turing-instabiliteit. De rand is gesloten (geen flux). De dwarse modes in een strook van breedte w hebben golfgetal nπ/w. Is π/w groter dan de bovengrens van de instabiele band (de tweede liniaal), dan groeit geen enkele dwarse mode en ontstaan alleen dwarse strepen; in een breed vlak verschijnen stippen. Grotere γ betekent kortere golflengte (λ ∝ 1/√γ), dus effectief een groter domein.</div>
+      <div class="small gs-only">Gray-Scott: stof U wordt gevoed (f), stof V katalyseert zichzelf (U+2V→3V) en vervalt (k). Patronen ontstaan uit de gezaaide plekjes; de lege toestand zelf is stabiel. De rand is gesloten (geen flux).</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+const PRESETS = [
+  {name:'Koraal',   f:0.0545, k:0.0620},
+  {name:'Doolhof',  f:0.0290, k:0.0570},
+  {name:'Vingerafdruk', f:0.0370, k:0.0600},
+  {name:'Stippen',  f:0.0350, k:0.0650},
+  {name:'Mitose',   f:0.0367, k:0.0649},
+  {name:'Gaten',    f:0.0390, k:0.0580},
+  {name:'Wormen',   f:0.0460, k:0.0630},
+  {name:'Golven',   f:0.0140, k:0.0450},
+];
+const PALETTES = [
+  {name:'Oceaan', c:['#0a1830','#123d66','#1f7a8c','#7fd1c7','#f4f6d6'], line:'#7fd1c7'},
+  {name:'Vuur',   c:['#170a10','#561a31','#c2373a','#f08a3c','#ffe6a3'], line:'#f08a3c'},
+  {name:'Bio',    c:['#0b170d','#1d4a29','#4f9a3c','#b6d957','#f6f8cf'], line:'#b6d957'},
+  {name:'Paars',  c:['#120b22','#3a1d6b','#8a3fb0','#e07bc4','#ffe3f1'], line:'#e07bc4'},
+  {name:'Inkt',   c:['#efe9dc','#cfc3ab','#7d7466','#33302b','#121110'], line:'#cfc3ab'},
+];
+const SK_A = 0.1, SK_B = 0.9;
+const U_EQ = SK_A + SK_B, V_EQ = SK_B/((SK_A+SK_B)**2);
+
+const glc = document.getElementById('gl');
+const ov = document.getElementById('overlay');
+const octx = ov.getContext('2d');
+const gl = glc.getContext('webgl2', {antialias:false, alpha:false});
+if (!gl) { document.getElementById('err').style.display='flex'; return; }
+
+let internalFmt, texType;
+if (gl.getExtension('EXT_color_buffer_float')) { internalFmt = gl.RGBA32F; texType = gl.FLOAT; }
+else if (gl.getExtension('EXT_color_buffer_half_float')) { internalFmt = gl.RGBA16F; texType = gl.HALF_FLOAT; }
+else { document.getElementById('err').style.display='flex'; return; }
+
+// ---------- shaders ----------
+const VS = `#version 300 es
+in vec2 p; out vec2 vUv;
+void main(){ vUv = p*0.5+0.5; gl_Position = vec4(p,0.,1.); }`;
+
+// state: r = u, g = v, b = 1 als cel geinitialiseerd is
+const STEP = `#version 300 es
+precision highp float;
+uniform sampler2D uState, uMask;
+uniform vec2 uTexel, uRes, uEq;
+uniform int uModel;
+uniform float uF, uK, uDt, uGamma, uD, uA, uB;
+uniform vec4 uBrush;
+in vec2 vUv; out vec4 o;
+vec2 c;
+vec2 S(vec2 off){
+  vec2 q = vUv + off*uTexel;
+  if (q.x<0.||q.y<0.||q.x>1.||q.y>1.) return c;
+  if (texture(uMask,q).r < 0.5) return c;   // geen-flux rand
+  return texture(uState,q).rg;
+}
+void main(){
+  if (texture(uMask,vUv).r < 0.5){ o = uModel==0 ? vec4(1.,0.,0.,1.) : vec4(uEq,0.,1.); return; }
+  vec4 s = texture(uState,vUv);
+  c = s.rg;
+  // 9-punts stencil; gedeeld door 0.3 is het de echte Laplaciaan (h = 1)
+  vec2 lap = 0.2*(S(vec2(1,0))+S(vec2(-1,0))+S(vec2(0,1))+S(vec2(0,-1)))
+           + 0.05*(S(vec2(1,1))+S(vec2(-1,1))+S(vec2(1,-1))+S(vec2(-1,-1))) - c;
+  float u=c.x, v=c.y;
+  if (uModel==0){
+    float uvv=u*v*v;
+    u += uDt*(1.0*lap.x - uvv + uF*(1.-u));
+    v += uDt*(0.5*lap.y + uvv - (uF+uK)*v);
+  } else {
+    vec2 L = lap/0.3;
+    float u2v = u*u*v;
+    u += uDt*(uGamma*(uA - u + u2v) + L.x);
+    v += uDt*(uGamma*(uB - u2v) + uD*L.y);
+  }
+  if (uBrush.w > 0.5){
+    vec2 d = (vUv - uBrush.xy)*uRes;
+    if (length(d) < uBrush.z){
+      if (uModel==0){ u = 0.5; v = 0.25; } else { u = uEq.x + 1.2; }
+    }
+  }
+  float hi = uModel==0 ? 1. : 20.;
+  o = vec4(clamp(u,0.,hi), clamp(v,0.,hi), s.b, 1.);
+}`;
+
+const CLEAR = `#version 300 es
+precision highp float; out vec4 o; void main(){ o = vec4(1.,0.,0.,1.); }`;
+
+const SEED = `#version 300 es
+precision highp float;
+uniform sampler2D uState, uMask; uniform vec2 uRes, uEq; uniform float uSeed; uniform int uModel;
+in vec2 vUv; out vec4 o;
+float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)) + uSeed)*43758.5453); }
+void main(){
+  vec4 s = texture(uState,vUv);
+  float m = texture(uMask,vUv).r;
+  if (m > 0.5 && s.b < 0.5){
+    if (uModel==0){
+      s = vec4(1.,0.,1.,1.);
+      vec2 cell = floor(vUv*uRes/5.);
+      if (h(cell) < 0.10){ s.r = 0.5; s.g = 0.25 + 0.05*h(cell+7.); }
+    } else {
+      vec2 px = floor(vUv*uRes);
+      s = vec4(uEq.x + 0.04*(h(px)-0.5), uEq.y + 0.04*(h(px+vec2(13.1,7.7))-0.5), 1., 1.);
+    }
+  }
+  o = s;
+}`;
+
+const SHOW = `#version 300 es
+precision highp float;
+uniform sampler2D uState, uMask; uniform vec2 uRes;
+uniform vec3 uPal[5]; uniform vec3 uBg, uLine;
+uniform vec2 uChan; uniform vec2 uRange;
+in vec2 vUv; out vec4 o;
+vec2 bil(sampler2D t, vec2 uv){
+  vec2 p = uv*uRes - 0.5; vec2 i = floor(p); vec2 f = p - i; vec2 tx = 1./uRes;
+  vec2 a = texture(t,(i+vec2(.5,.5))*tx).rg, b = texture(t,(i+vec2(1.5,.5))*tx).rg;
+  vec2 c = texture(t,(i+vec2(.5,1.5))*tx).rg, d = texture(t,(i+vec2(1.5,1.5))*tx).rg;
+  return mix(mix(a,b,f.x), mix(c,d,f.x), f.y);
+}
+float val(vec2 uv){ return (dot(bil(uState,uv),uChan) - uRange.x)/(uRange.y-uRange.x); }
+vec3 pal(float t){
+  t = clamp(t,0.,1.)*4.;
+  if (t<1.) return mix(uPal[0],uPal[1],t);
+  if (t<2.) return mix(uPal[1],uPal[2],t-1.);
+  if (t<3.) return mix(uPal[2],uPal[3],t-2.);
+  return mix(uPal[3],uPal[4],t-3.);
+}
+void main(){
+  vec2 uv = vec2(vUv.x, 1.-vUv.y);
+  vec2 tx = 1./uRes;
+  float v  = val(uv);
+  float vx = val(uv+vec2(tx.x,0)) - val(uv-vec2(tx.x,0));
+  float vy = val(uv+vec2(0,tx.y)) - val(uv-vec2(0,tx.y));
+  float m  = bil(uMask,uv).r;
+  vec3 n = normalize(vec3(-vx*3.2, vy*3.2, 1.));
+  vec3 L = normalize(vec3(-0.5,0.6,0.75));
+  float dif = dot(n,L);
+  float spec = pow(max(dot(reflect(-L,n), vec3(0,0,1)),0.), 24.);
+  vec3 col = pal(smoothstep(0.0,1.0,v)) * (0.72 + 0.38*dif) + spec*0.18;
+  float inside = smoothstep(0.42,0.58,m);
+  float edge = smoothstep(0.15,0.5,m)*(1.-smoothstep(0.5,0.85,m));
+  vec3 bg = uBg * (0.9 + 0.1*vUv.y);
+  vec3 outc = mix(bg, col, inside);
+  outc = mix(outc, uLine, edge*0.55);
+  o = vec4(outc,1.);
+}`;
+
+function sh(type, src){ const s=gl.createShader(type); gl.shaderSource(s,src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+function prog(fs){ const p=gl.createProgram(); gl.attachShader(p,sh(gl.VERTEX_SHADER,VS)); gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));
+  gl.bindAttribLocation(p,0,'p'); gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u={}; const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);
+  for(let i=0;i<n;i++){ const info=gl.getActiveUniform(p,i); const nm=info.name.replace('[0]',''); u[nm]=gl.getUniformLocation(p,info.name); }
+  return {p,u}; }
+const P = { step:prog(STEP), clear:prog(CLEAR), seed:prog(SEED), show:prog(SHOW) };
+
+const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,vbo);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+
+// ---------- state ----------
+let W=0,H=0, simW=0, simH=0, scale=2.4, dpr=1;
+let tex=[], fbo=[], cur=0, maskTex=null;
+let maskCv = document.createElement('canvas'), mctx = maskCv.getContext('2d');
+let model=1;
+let F=PRESETS[0].f, K=PRESETS[0].k, palIdx=0;
+let G=0.2, D=20;
+let stepsByModel=[12,80], steps=80, running=true;
+let brushPx=28, tool='lasso';
+let brush=[0,0,0,0];
+
+function mkTex(fmt, type, ifmt, w, h){
+  const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t);
+  gl.texImage2D(gl.TEXTURE_2D,0,ifmt,w,h,0,fmt,type,null);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  return t;
+}
+function build(){
+  tex.forEach(t=>gl.deleteTexture(t)); fbo.forEach(f=>gl.deleteFramebuffer(f));
+  if (maskTex) gl.deleteTexture(maskTex);
+  tex=[]; fbo=[];
+  for(let i=0;i<2;i++){
+    const t=mkTex(gl.RGBA,texType,internalFmt,simW,simH); tex.push(t);
+    const f=gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0); fbo.push(f);
+  }
+  maskTex = mkTex(gl.RGBA,gl.UNSIGNED_BYTE,gl.RGBA8,simW,simH);
+  uploadMask();
+  restart();
+}
+function uploadMask(){
+  gl.bindTexture(gl.TEXTURE_2D,maskTex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,maskCv);
+}
+function bindCommon(pr){
+  gl.useProgram(pr.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,tex[cur]);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,maskTex);
+  const u=pr.u;
+  if(u.uState) gl.uniform1i(u.uState,0);
+  if(u.uMask) gl.uniform1i(u.uMask,1);
+  if(u.uRes) gl.uniform2f(u.uRes,simW,simH);
+  if(u.uTexel) gl.uniform2f(u.uTexel,1/simW,1/simH);
+  if(u.uModel) gl.uniform1i(u.uModel,model);
+  if(u.uEq) gl.uniform2f(u.uEq,U_EQ,V_EQ);
+  if(u.uSeed) gl.uniform1f(u.uSeed, Math.random()*1000);
+}
+function pass(pr, setup){
+  bindCommon(pr); if(setup) setup(pr.u);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo[1-cur]); gl.viewport(0,0,simW,simH);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4); cur=1-cur;
+}
+function restart(){ pass(P.clear); pass(P.seed); }
+function stepPass(dt){
+  pass(P.step, u=>{
+    gl.uniform1f(u.uF,F); gl.uniform1f(u.uK,K); gl.uniform1f(u.uDt,dt);
+    gl.uniform1f(u.uGamma,G); gl.uniform1f(u.uD,D); gl.uniform1f(u.uA,SK_A); gl.uniform1f(u.uB,SK_B);
+    gl.uniform4f(u.uBrush,brush[0],brush[1],brush[2],brush[3]);
+  });
+}
+function hex(h){ return [1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255); }
+
+// lineaire stabiliteit van Schnakenberg: snelst groeiende golflengte (in cellen)
+function skLambda(){
+  const us=U_EQ, vs=V_EQ;
+  const fu=-1+2*us*vs, fv=us*us, gu=-2*us*vs, gv=-us*us;
+  let best=-1e9, bk=0, kHi=0;
+  for(let k=0.005;k<3;k+=0.001){
+    const k2=k*k, a11=G*fu-k2, a22=G*gv-D*k2, a12=G*fv, a21=G*gu;
+    const tr=a11+a22, det=a11*a22-a12*a21, disc=tr*tr/4-det;
+    const re = disc>=0 ? tr/2+Math.sqrt(disc) : tr/2;
+    if(re>best){best=re;bk=k;}
+    if(re>0) kHi=k;
+  }
+  skWc = kHi>0 ? Math.PI/kHi : 0;   // smaller dan dit: geen enkele dwarse mode instabiel
+  return best>1e-6 ? 2*Math.PI/bk : null;
+}
+let skWc = 0;
+function updateRuler(){
+  const r=document.getElementById('ruler');
+  if(model!==1){ r.style.display='none'; return; }
+  r.style.display='block';
+  const lam=skLambda();
+  if(!lam){ document.getElementById('lamv').textContent='— (geen Turing-instabiliteit)'; document.getElementById('lambar').style.width='0px'; return; }
+  const px=lam*W/simW, wc=skWc*W/simW;
+  document.getElementById('lamv').textContent=Math.round(px)+' px';
+  document.getElementById('lambar').style.width=Math.min(px,W-32)+'px';
+  document.getElementById('wcv').textContent=Math.round(wc)+' px';
+  document.getElementById('wcbar').style.width=Math.min(wc,W-32)+'px';
+}
+
+function resize(){
+  dpr = Math.min(window.devicePixelRatio||1, 2);
+  W = innerWidth; H = innerHeight;
+  glc.width = Math.round(W*dpr); glc.height = Math.round(H*dpr);
+  ov.width = Math.round(W*dpr); ov.height = Math.round(H*dpr);
+  const nW = Math.max(32, Math.round(W/scale)), nH = Math.max(32, Math.round(H/scale));
+  const nc = document.createElement('canvas'); nc.width=nW; nc.height=nH;
+  const nx = nc.getContext('2d'); nx.fillStyle='#000'; nx.fillRect(0,0,nW,nH);
+  const first = !tex.length;
+  if (!first) { nx.imageSmoothingEnabled=true; nx.drawImage(maskCv,0,0,nW,nH); }
+  maskCv = nc; mctx = nx; simW=nW; simH=nH;
+  build();
+  updateRuler();
+  if (first) shape('tail');
+}
+
+// ---------- vormen ----------
+function toSim(x,y){ return [x*simW/W, y*simH/H]; }
+function shape(kind){
+  const panelTop = document.getElementById('panel').getBoundingClientRect().top;
+  const top = 110, bot = Math.max(top+120, panelTop-14);
+  const s = simW/W;
+  const cx=W/2*s, cy=(top+bot)/2*s, aw=W*0.9*s, ah=(bot-top)*s;
+  const R=Math.min(aw,ah)*0.44;
+  const portrait = ah>aw, Lg=Math.max(aw,ah)*0.95, Sh=Math.min(aw,ah);
+  const lam = (model===1 && skLambda()) || 22;
+  const wc = model===1 && skWc ? skWc : 0.35*lam;
+  mctx.fillStyle='#000'; mctx.fillRect(0,0,simW,simH);
+  mctx.save(); mctx.translate(cx,cy);
+  if(portrait && ['strip','tail','rect'].includes(kind)) mctx.rotate(Math.PI/2);
+  mctx.fillStyle='#fff'; mctx.beginPath();
+  if(kind==='circle'){ mctx.arc(0,0,R,0,Math.PI*2); }
+  else if(kind==='ring'){ mctx.arc(0,0,R,0,Math.PI*2); mctx.arc(0,0,R*0.55,0,Math.PI*2,true); }
+  else if(kind==='star'){ for(let i=0;i<10;i++){ const a=-Math.PI/2+i*Math.PI/5, r=i%2?R*0.45:R*1.05; mctx.lineTo(r*Math.cos(a), r*Math.sin(a)); } }
+  else if(kind==='heart'){ for(let i=0;i<=120;i++){ const t=i/120*Math.PI*2;
+      const x=16*Math.pow(Math.sin(t),3), y=13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t);
+      mctx.lineTo(x*R/16, -y*R/16+R*0.1); } }
+  else if(kind==='strip'){ const w=Math.max(3,0.75*wc); mctx.rect(-Lg/2,-w/2,Lg,w); }
+  else if(kind==='tail'){ const wB=Math.min(Sh*0.85, 3.2*lam), wT=Math.max(3,0.75*wc);
+      const xm = -Lg/2 + Lg*0.5;   // brede kegel gaat over in een dunne staart
+      mctx.moveTo(-Lg/2,-wB/2); mctx.lineTo(xm,-wT/2); mctx.lineTo(Lg/2,-wT/2);
+      mctx.lineTo(Lg/2,wT/2); mctx.lineTo(xm,wT/2); mctx.lineTo(-Lg/2,wB/2); }
+  else if(kind==='rect'){ mctx.rect(-Lg*0.45,-Sh*0.42,Lg*0.9,Sh*0.84); }
+  mctx.closePath(); mctx.fill('evenodd'); mctx.restore();
+  uploadMask(); restart(); hideHint();
+}
+
+// ---------- tekenen ----------
+let drawing=false, pts=[], last=null, cursor=null;
+function pos(e){ const r=glc.getBoundingClientRect(); return [e.clientX-r.left, e.clientY-r.top]; }
+function stroke(a,b,col){
+  const r=brushPx*simW/W; const A=toSim(...a), B=toSim(...b);
+  mctx.strokeStyle=col; mctx.lineWidth=r*2; mctx.lineCap='round';
+  mctx.beginPath(); mctx.moveTo(A[0],A[1]); mctx.lineTo(B[0],B[1]); mctx.stroke();
+  uploadMask();
+}
+function drawOverlay(){
+  octx.setTransform(dpr,0,0,dpr,0,0); octx.clearRect(0,0,W,H);
+  if(tool==='lasso' && drawing && pts.length>1){
+    octx.beginPath(); octx.moveTo(pts[0][0],pts[0][1]); for(const p of pts) octx.lineTo(p[0],p[1]);
+    octx.closePath(); octx.fillStyle='rgba(255,255,255,0.08)'; octx.fill();
+    octx.setLineDash([6,5]); octx.lineWidth=2; octx.strokeStyle=PALETTES[palIdx].line; octx.stroke(); octx.setLineDash([]);
+  }
+  if(tool!=='lasso' && cursor){
+    octx.beginPath(); octx.arc(cursor[0],cursor[1],brushPx,0,Math.PI*2);
+    octx.lineWidth=1.5; octx.strokeStyle='rgba(255,255,255,0.45)'; octx.stroke();
+  }
+}
+function hideHint(){ document.getElementById('hint').style.opacity=0; }
+function setBrush(p){ brush=[p[0]/W, p[1]/H, brushPx*simW/W, 1]; }
+glc.addEventListener('pointerdown',e=>{
+  glc.setPointerCapture(e.pointerId); drawing=true; hideHint();
+  const p=pos(e); last=p; cursor=p;
+  if(tool==='lasso') pts=[p];
+  else if(tool==='paint') stroke(p,p,'#fff');
+  else if(tool==='erase') stroke(p,p,'#000');
+  else if(tool==='seed') setBrush(p);
+});
+glc.addEventListener('pointermove',e=>{
+  const p=pos(e); cursor = (e.pointerType==='mouse'||drawing) ? p : null;
+  if(!drawing) return;
+  if(tool==='lasso'){ const q=pts[pts.length-1]; if(Math.hypot(p[0]-q[0],p[1]-q[1])>2) pts.push(p); }
+  else if(tool==='paint') stroke(last,p,'#fff');
+  else if(tool==='erase') stroke(last,p,'#000');
+  else if(tool==='seed') setBrush(p);
+  last=p;
+});
+function end(e){
+  if(!drawing) return; drawing=false;
+  if(tool==='lasso' && pts.length>2){
+    mctx.fillStyle='#fff'; mctx.beginPath();
+    pts.forEach((p,i)=>{ const s=toSim(...p); i?mctx.lineTo(s[0],s[1]):mctx.moveTo(s[0],s[1]); });
+    mctx.closePath(); mctx.fill(); uploadMask(); pass(P.seed);
+  } else if(tool==='paint'){ pass(P.seed); }
+  brush[3]=0; pts=[];
+  if(e.pointerType!=='mouse') cursor=null;
+}
+glc.addEventListener('pointerup',end); glc.addEventListener('pointercancel',end);
+glc.addEventListener('pointerleave',()=>{ if(!drawing) cursor=null; });
+
+// ---------- lus ----------
+function frame(){
+  const dt = model===0 ? 1.0 : 0.3/D;
+  if(running){ for(let i=0;i<steps;i++) stepPass(dt); }
+  else if (brush[3]) stepPass(0.0);
+  const pr=P.show; bindCommon(pr);
+  const pl=PALETTES[palIdx];
+  gl.uniform3fv(pr.u.uPal, new Float32Array(pl.c.flatMap(hex)));
+  gl.uniform3fv(pr.u.uBg, hex(palIdx===4?'#1a1917':'#0e0f12'));
+  gl.uniform3fv(pr.u.uLine, hex(pl.line));
+  if(model===0){ gl.uniform2f(pr.u.uChan,0,1); gl.uniform2f(pr.u.uRange,0,0.36); }
+  else { gl.uniform2f(pr.u.uChan,1,0); gl.uniform2f(pr.u.uRange,0.45,2.2); }
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,glc.width,glc.height);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  drawOverlay();
+  requestAnimationFrame(frame);
+}
+
+// ---------- UI ----------
+const $=id=>document.getElementById(id);
+document.querySelectorAll('#tools button').forEach(b=>b.onclick=()=>{
+  tool=b.dataset.tool; document.querySelectorAll('#tools button').forEach(x=>x.classList.toggle('on',x===b)); });
+function setModel(m){
+  model=m; document.body.className = m===0?'gs':'sk';
+  document.querySelectorAll('#models button').forEach(x=>x.classList.toggle('on',+x.dataset.model===m));
+  steps=stepsByModel[m]; $('speed').value=steps; $('speedv').textContent=steps+'×';
+  restart(); updateRuler();
+}
+document.querySelectorAll('#models button').forEach(b=>b.onclick=()=>setModel(+b.dataset.model));
+const presetBox=$('presets');
+PRESETS.forEach((p,i)=>{ const b=document.createElement('button'); b.textContent=p.name; if(!i) b.classList.add('on');
+  b.onclick=()=>{ F=p.f; K=p.k; syncSliders(); presetBox.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b)); };
+  presetBox.appendChild(b); });
+const palBox=$('palettes');
+PALETTES.forEach((p,i)=>{ const b=document.createElement('button'); b.className='sw'+(i?'':' on'); b.title=p.name;
+  b.style.background=`linear-gradient(135deg,${p.c[1]},${p.c[2]},${p.c[3]})`;
+  b.onclick=()=>{ palIdx=i; palBox.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b)); };
+  palBox.appendChild(b); });
+function syncSliders(){
+  $('f').value=F; $('k').value=K; $('fv').textContent=F.toFixed(4); $('kv').textContent=K.toFixed(4);
+  $('gamma').value=G; $('gammav').textContent=G.toFixed(2);
+  $('dd').value=D; $('ddv').textContent=D.toFixed(1);
+}
+$('f').oninput=e=>{ F=+e.target.value; $('fv').textContent=F.toFixed(4); presetBox.querySelectorAll('button').forEach(x=>x.classList.remove('on')); };
+$('k').oninput=e=>{ K=+e.target.value; $('kv').textContent=K.toFixed(4); presetBox.querySelectorAll('button').forEach(x=>x.classList.remove('on')); };
+$('gamma').oninput=e=>{ G=+e.target.value; $('gammav').textContent=G.toFixed(2); updateRuler(); };
+$('dd').oninput=e=>{ D=+e.target.value; $('ddv').textContent=D.toFixed(1); updateRuler(); };
+$('speed').oninput=e=>{ steps=+e.target.value; stepsByModel[model]=steps; $('speedv').textContent=steps+'×'; };
+$('brush').oninput=e=>{ brushPx=+e.target.value; $('brushv').textContent=brushPx+'px'; };
+$('brushv').textContent=brushPx+'px'; syncSliders();
+$('play').onclick=()=>{ running=!running; $('play').textContent=running?'❚❚':'▶'; };
+$('toggleMore').onclick=()=>$('more').classList.toggle('open');
+$('reseed').onclick=restart;
+$('noise').onclick=restart;
+$('clear').onclick=()=>{ mctx.fillStyle='#000'; mctx.fillRect(0,0,simW,simH); uploadMask(); pass(P.clear);
+  $('hint').style.opacity=1; };
+document.querySelectorAll('[data-shape]').forEach(b=>b.onclick=()=>shape(b.dataset.shape));
+document.querySelectorAll('#scales button').forEach(b=>b.onclick=()=>{
+  scale=+b.dataset.scale; document.querySelectorAll('#scales button').forEach(x=>x.classList.toggle('on',x===b));
+  resize(); });
+
+let rt; addEventListener('resize',()=>{ clearTimeout(rt); rt=setTimeout(resize,150); });
+try { resize(); setModel(1); requestAnimationFrame(frame); }
+catch(err){ const e=$('err'); e.style.display='flex'; e.textContent='Fout bij het starten: '+err.message; console.error(err); }
+})();
+</script>
+</body>
+</html>
