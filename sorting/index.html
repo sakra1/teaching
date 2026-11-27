@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cellulair Potts-model — celsortering</title>
+<style>
+  :root{
+    --bg:#f6f3ec; --ink:#1f2421; --muted:#6b6f68; --line:#ddd7ca; --card:#fffdf8;
+    --a:#b5442a; --b:#1d7a72; --c:#d9a227; --accent:#1f2421;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;}
+  main{max-width:1040px;margin:0 auto;padding:20px 16px 40px;}
+  h1{font-size:22px;margin:0 0 4px;letter-spacing:-.01em}
+  .sub{color:var(--muted);margin:0 0 18px;font-size:14px}
+  .grid{display:grid;grid-template-columns:minmax(0,560px) minmax(0,1fr);gap:20px;align-items:start}
+  @media (max-width:860px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+  canvas{display:block;width:100%;height:auto;border-radius:8px}
+  #sim{background:#efe9dc;touch-action:manipulation}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  button{font:inherit;border:1px solid var(--ink);background:var(--ink);color:#fff;border-radius:8px;padding:8px 14px;cursor:pointer;min-height:40px}
+  button.ghost{background:transparent;color:var(--ink)}
+  button:active{transform:translateY(1px)}
+  .stats{display:flex;gap:16px;margin-top:10px;font-variant-numeric:tabular-nums;font-size:14px;color:var(--muted);flex-wrap:wrap}
+  .stats b{color:var(--ink);font-weight:600}
+  label.ctl{display:block;margin:12px 0 2px;font-size:14px}
+  label.ctl span{float:right;font-variant-numeric:tabular-nums;color:var(--muted)}
+  input[type=range]{width:100%;accent-color:var(--ink)}
+  select{font:inherit;width:100%;padding:8px;border-radius:8px;border:1px solid var(--line);background:#fff;min-height:40px}
+  h2{font-size:15px;margin:0 0 8px}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:14px;margin:10px 0 0}
+  .sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:6px}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  th,td{padding:3px;text-align:center}
+  th{font-weight:600;color:var(--muted)}
+  td input{width:100%;max-width:58px;font:inherit;padding:5px 4px;text-align:center;border:1px solid var(--line);border-radius:6px;background:#fff}
+  td input:disabled{background:#f1ede4;color:var(--muted)}
+  .note{font-size:13px;color:var(--muted);margin:8px 0 0}
+  .stack>*+*{margin-top:16px}
+  details summary{cursor:pointer;font-weight:600;font-size:15px}
+  details p{font-size:14px;margin:8px 0 0}
+  code{font-size:13px;background:#efe9dc;padding:1px 4px;border-radius:4px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Cellulair Potts-model: celsortering</h1>
+  <p class="sub">Drie celtypen starten willekeurig gemengd en sorteren zich puur door verschillen in adhesie (differential adhesion hypothesis).</p>
+
+  <div class="grid">
+    <div class="stack">
+      <div class="card">
+        <canvas id="sim" width="480" height="480" aria-label="Simulatie"></canvas>
+        <div class="legend">
+          <span><i class="sw" style="background:var(--a)"></i>Type A</span>
+          <span><i class="sw" style="background:var(--b)"></i>Type B</span>
+          <span><i class="sw" style="background:var(--c)"></i>Type C</span>
+          <span><i class="sw" style="background:#efe9dc;border:1px solid var(--line)"></i>Medium</span>
+        </div>
+        <div class="stats">
+          <span>MCS <b id="mcs">0</b></span>
+          <span>Cellen <b id="ncells">0</b></span>
+          <span>Heterotypisch contact <b id="het">–</b></span>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Sorteringsmaat over tijd</h2>
+        <canvas id="chart" width="520" height="140"></canvas>
+        <p class="note">Fractie van de cel-celgrens die tussen verschillende typen ligt. Bij een willekeurige mix is dat ≈ 0,67; hoe lager, hoe beter gesorteerd.</p>
+      </div>
+    </div>
+
+    <div class="stack">
+      <div class="card">
+        <div class="row">
+          <button id="play">Start</button>
+          <button id="step" class="ghost">Stap</button>
+          <button id="reset" class="ghost">Nieuwe mix</button>
+        </div>
+
+        <label class="ctl" for="preset">Adhesie-scenario</label>
+        <select id="preset">
+          <option value="layers">Drie lagen: A binnen, B midden, C buiten</option>
+          <option value="islands">Eilandjes: A en B als clusters in C</option>
+          <option value="none">Controle: geen adhesieverschil</option>
+          <option value="custom">Eigen J-matrix</option>
+        </select>
+
+        <label class="ctl" for="temp">Temperatuur T (membraanfluctuatie) <span id="tempV"></span></label>
+        <input id="temp" type="range" min="1" max="30" step="0.5" value="8">
+
+        <label class="ctl" for="lam">Oppervlakte-elasticiteit λ <span id="lamV"></span></label>
+        <input id="lam" type="range" min="0.2" max="5" step="0.1" value="1">
+
+        <label class="ctl" for="speed">Snelheid (MCS per frame) <span id="speedV"></span></label>
+        <input id="speed" type="range" min="1" max="60" step="1" value="15">
+
+        <label class="ctl" for="frac">Aandeel celtypen A : B : C <span id="fracV"></span></label>
+        <select id="frac">
+          <option value="1,1,1">Gelijk (1 : 1 : 1)</option>
+          <option value="1,2,3">Weinig A (1 : 2 : 3)</option>
+          <option value="3,2,1">Veel A (3 : 2 : 1)</option>
+        </select>
+      </div>
+
+      <div class="card">
+        <h2>Contactenergieën J</h2>
+        <table id="jt"></table>
+        <p class="note">Lagere J = sterkere hechting. Pas een waarde aan en het scenario springt naar “Eigen J-matrix”; de simulatie loopt gewoon door.</p>
+      </div>
+
+      <div class="card">
+        <details>
+          <summary>Hoe werkt het?</summary>
+          <p>Elke cel is een verzameling roosterpunten met hetzelfde label σ. De energie is
+          <code>H = Σ J(τ(σ<sub>i</sub>),τ(σ<sub>j</sub>))(1−δ<sub>σi,σj</sub>) + λ Σ (A<sub>σ</sub> − A<sub>doel</sub>)²</code>,
+          met de som over buren (Moore, 8 buren).</p>
+          <p>Bij elke kopieerpoging neemt een willekeurig roosterpunt het label van een buur over. Verlaagt dat de energie, dan wordt het geaccepteerd; anders met kans <code>e<sup>−ΔH/T</sup></code>. Eén Monte Carlo-stap (MCS) = evenveel pogingen als roosterpunten.</p>
+          <p>Een lokale 4-connectiviteitscheck voorkomt dat cellen in stukken breken: een cel mag een roosterpunt alleen afstaan als haar orthogonale buren rond dat punt verbonden blijven, en alleen overnemen als ze er orthogonaal aan grenst. (Een check op basis van 8-buren blijkt diagonale “kruisingen” van twee cellen te bevriezen.) Rooster 120×120, cellen starten als blokjes van 5×5 (doeloppervlak 25) in een cirkelvormig aggregaat.</p>
+          <p>In “Drie lagen” geldt γ<sub>AM</sub> &gt; γ<sub>BM</sub> + γ<sub>AB</sub> en γ<sub>BM</sub> &gt; γ<sub>CM</sub> + γ<sub>BC</sub> (γ<sub>xy</sub> = J<sub>xy</sub> − (J<sub>xx</sub>+J<sub>yy</sub>)/2), dus B omhult A en C omhult B.</p>
+        </details>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+(() => {
+  const W = 120, H = 120, N = W * H, BLOCK = 5, RADIUS = 48, S = 4;
+  const sigma = new Int32Array(N);
+  let type = new Uint8Array(1), area = new Int32Array(1), ncell = 0;
+  const J = new Float64Array(16); // 4x4: 0=medium,1=A,2=B,3=C
+  let CONN = true, T = 8, LAM = 1, AT = BLOCK * BLOCK, speed = 8, mcs = 0, running = false;
+  const history = [];
+
+  // Moore neighbourhood in circular order (needed for connectivity check)
+  const DX = [-1, 0, 1, 1, 1, 0, -1, -1], DY = [-1, -1, -1, 0, 1, 1, 1, 0];
+  const OFF = DX.map((dx, k) => DY[k] * W + dx);
+
+  const PRESETS = {
+    //            MM  AA  BB  CC  AB  AC  BC  AM  BM  CM
+    layers:  {AA:6,  BB:10, CC:14, AB:10, AC:20, BC:14, AM:18, BM:14, CM:10},
+    islands: {AA:6,  BB:6,  CC:12, AB:18, AC:12, BC:12, AM:18, BM:18, CM:10},
+    none:    {AA:10, BB:10, CC:10, AB:10, AC:10, BC:10, AM:10, BM:10, CM:10},
+  };
+  const KEYS = [["A",1],["B",2],["C",3]];
+  function setJ(p){
+    J.fill(0);
+    const put=(a,b,v)=>{J[a*4+b]=v;J[b*4+a]=v;};
+    put(1,1,p.AA);put(2,2,p.BB);put(3,3,p.CC);
+    put(1,2,p.AB);put(1,3,p.AC);put(2,3,p.BC);
+    put(1,0,p.AM);put(2,0,p.BM);put(3,0,p.CM);
+  }
+
+  // fast RNG (xorshift32)
+  let seed = (Math.random() * 2**32) >>> 0 || 1;
+  function rnd(){ seed ^= seed << 13; seed >>>= 0; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed; }
+  function rndf(){ return rnd() / 4294967296; }
+
+  function init(){
+    sigma.fill(0);
+    const fr = document.getElementById("frac").value.split(",").map(Number);
+    const tot = fr[0]+fr[1]+fr[2];
+    const types = [0];
+    const cx = W/2, cy = H/2;
+    let id = 0;
+    for (let by = 0; by + BLOCK <= H; by += BLOCK){
+      for (let bx = 0; bx + BLOCK <= W; bx += BLOCK){
+        const mx = bx + BLOCK/2, my = by + BLOCK/2;
+        if ((mx-cx)**2 + (my-cy)**2 > RADIUS*RADIUS) continue;
+        id++;
+        const r = rndf()*tot;
+        types.push(r < fr[0] ? 1 : r < fr[0]+fr[1] ? 2 : 3);
+        for (let y = by; y < by+BLOCK; y++) for (let x = bx; x < bx+BLOCK; x++) sigma[y*W+x] = id;
+      }
+    }
+    ncell = id;
+    type = Uint8Array.from(types);
+    area = new Int32Array(ncell+1);
+    for (let i = 0; i < N; i++) area[sigma[i]]++;
+    mcs = 0; history.length = 0;
+    document.getElementById("ncells").textContent = ncell;
+    record(); draw(); drawChart(); updateStats();
+  }
+
+  function monteCarloStep(){
+    const lim = W - 2;
+    for (let n = 0; n < N; n++){
+      const x = 1 + (rnd() % lim), y = 1 + (rnd() % lim);
+      const i = y*W + x;
+      const s = sigma[i + OFF[rnd() & 7]];
+      const t = sigma[i];
+      if (s === t) continue;
+      if (t !== 0){
+        if (area[t] <= 1) continue;
+        // local 4-connectivity: the orthogonal neighbours of i that belong to t
+        // must stay connected to each other via the ring (diagonals only bridge
+        // two orthogonal neighbours). Ring order: NW,N,NE,E,SE,S,SW,W.
+        if (CONN){
+          const n = sigma[i+OFF[1]] === t, e = sigma[i+OFF[3]] === t,
+                so = sigma[i+OFF[5]] === t, w = sigma[i+OFF[7]] === t;
+          const no = n + e + so + w;
+          if (no > 1){
+            const links = (n && e && sigma[i+OFF[2]] === t) + (e && so && sigma[i+OFF[4]] === t)
+                        + (so && w && sigma[i+OFF[6]] === t) + (w && n && sigma[i+OFF[0]] === t);
+            if (no - links > 1 && links < 4) continue;
+          }
+        }
+      }
+      // the gaining cell must touch i orthogonally, so no corner-only fragments arise
+      if (CONN && s !== 0){
+        if (sigma[i+OFF[1]] !== s && sigma[i+OFF[3]] !== s && sigma[i+OFF[5]] !== s && sigma[i+OFF[7]] !== s) continue;
+      }
+      const tt = type[t]*4, ts = type[s]*4;
+      let dH = 0;
+      for (let k = 0; k < 8; k++){
+        const nb = sigma[i+OFF[k]], tn = type[nb];
+        if (nb !== t) dH -= J[tt+tn];
+        if (nb !== s) dH += J[ts+tn];
+      }
+      if (t !== 0){ const d = area[t]-AT; dH += LAM*(1 - 2*d); }
+      if (s !== 0){ const d = area[s]-AT; dH += LAM*(1 + 2*d); }
+      if (dH <= 0 || rndf() < Math.exp(-dH/T)){
+        sigma[i] = s; area[t]--; area[s]++;
+      }
+    }
+    mcs++;
+  }
+
+  function heterotypic(){
+    let het = 0, all = 0;
+    for (let y = 0; y < H-1; y++) for (let x = 0; x < W-1; x++){
+      const i = y*W+x, a = sigma[i]; if (!a) continue;
+      const r = sigma[i+1], d = sigma[i+W];
+      if (r && r !== a){ all++; if (type[r] !== type[a]) het++; }
+      if (d && d !== a){ all++; if (type[d] !== type[a]) het++; }
+    }
+    return all ? het/all : 0;
+  }
+  function record(){ history.push([mcs, heterotypic()]); if (history.length > 2000) history.splice(0, history.length-2000); }
+
+  // ---------- rendering ----------
+  const cv = document.getElementById("sim"), ctx = cv.getContext("2d");
+  const img = ctx.createImageData(W*S, H*S), px = new Uint32Array(img.data.buffer);
+  const hex = h => { const v = parseInt(h.slice(1),16); return [(v>>16)&255,(v>>8)&255,v&255]; };
+  const pack = ([r,g,b]) => (255<<24)|(b<<16)|(g<<8)|r;
+  const darken = ([r,g,b],f) => [r*f|0,g*f|0,b*f|0];
+  const BASE = ["#efe9dc","#b5442a","#1d7a72","#d9a227"].map(hex);
+  const FILL = BASE.map(pack), EDGE = BASE.map(c=>pack(darken(c,0.55)));
+  function draw(){
+    const RW = W*S;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++){
+      const i = y*W+x, s = sigma[i], f = FILL[type[s]], e = EDGE[type[s]];
+      const R = x<W-1 ? sigma[i+1] : 0, D = y<H-1 ? sigma[i+W] : 0;
+      const L = x>0 ? sigma[i-1] : 0, U = y>0 ? sigma[i-W] : 0;
+      const er = s && R!==s, ed = s && D!==s, el = s && L===0, eu = s && U===0;
+      let p = (y*S)*RW + x*S;
+      for (let dy = 0; dy < S; dy++, p += RW){
+        for (let dx = 0; dx < S; dx++){
+          const edge = (er && dx===S-1) || (ed && dy===S-1) || (el && dx===0) || (eu && dy===0);
+          px[p+dx] = edge ? e : f;
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  const ch = document.getElementById("chart"), cc = ch.getContext("2d");
+  function drawChart(){
+    const dpr = window.devicePixelRatio || 1, w = ch.clientWidth || 520, h = 140;
+    if (ch.width !== Math.round(w*dpr)){ ch.width = Math.round(w*dpr); ch.height = Math.round(h*dpr); }
+    cc.setTransform(dpr,0,0,dpr,0,0); cc.clearRect(0,0,w,h);
+    const padL = 34, padB = 20, padT = 8, pw = w-padL-8, ph = h-padB-padT;
+    const maxX = Math.max(100, history.length ? history[history.length-1][0] : 100);
+    cc.font = "11px system-ui, sans-serif"; cc.fillStyle = "#6b6f68"; cc.strokeStyle = "#e6e0d3"; cc.lineWidth = 1;
+    for (const v of [0,0.25,0.5,0.75]){
+      const yy = padT + ph*(1 - v/0.8);
+      cc.beginPath(); cc.moveTo(padL,yy); cc.lineTo(padL+pw,yy); cc.stroke();
+      cc.fillText(v.toFixed(2), 2, yy+4);
+    }
+    cc.fillText("0", padL, h-5); const lab = maxX+" MCS"; cc.fillText(lab, padL+pw-cc.measureText(lab).width, h-5);
+    if (history.length < 2) return;
+    cc.strokeStyle = "#1f2421"; cc.lineWidth = 1.8; cc.beginPath();
+    history.forEach(([m,v],k)=>{ const xx = padL + pw*m/maxX, yy = padT + ph*(1 - v/0.8); k ? cc.lineTo(xx,yy) : cc.moveTo(xx,yy); });
+    cc.stroke();
+  }
+  function updateStats(){
+    document.getElementById("mcs").textContent = mcs;
+    const last = history[history.length-1];
+    document.getElementById("het").textContent = last ? last[1].toFixed(3).replace(".",",") : "–";
+  }
+
+  // ---------- loop ----------
+  let frame = 0;
+  function loop(){
+    if (!running) return;
+    for (let k = 0; k < speed; k++){ monteCarloStep(); if (mcs % 10 === 0) record(); }
+    draw();
+    if (++frame % 6 === 0){ drawChart(); }
+    updateStats();
+    requestAnimationFrame(loop);
+  }
+  const playBtn = document.getElementById("play");
+  playBtn.onclick = () => { running = !running; playBtn.textContent = running ? "Pauze" : "Start"; if (running) requestAnimationFrame(loop); else drawChart(); };
+  document.getElementById("step").onclick = () => { monteCarloStep(); record(); draw(); drawChart(); updateStats(); };
+  document.getElementById("reset").onclick = init;
+  document.getElementById("frac").onchange = init;
+
+  // ---------- controls ----------
+  const bind = (id, fmt, set) => { const el = document.getElementById(id), out = document.getElementById(id+"V");
+    const f = () => { set(+el.value); out.textContent = fmt(+el.value); }; el.oninput = f; f(); };
+  bind("temp", v => v.toString().replace(".",","), v => T = v);
+  bind("lam", v => v.toFixed(1).replace(".",","), v => LAM = v);
+  bind("speed", v => v, v => speed = v);
+  document.getElementById("fracV").textContent = "";
+
+  // J table
+  const jt = document.getElementById("jt");
+  const LBL = ["M","A","B","C"];
+  function buildTable(){
+    let html = "<tr><th></th>" + LBL.map(l=>`<th>${l}</th>`).join("") + "</tr>";
+    for (let a = 0; a < 4; a++){
+      html += `<tr><th>${LBL[a]}</th>`;
+      for (let b = 0; b < 4; b++){
+        const dis = (a===0 && b===0) ? "disabled" : "";
+        html += `<td><input type="number" inputmode="decimal" step="1" data-a="${a}" data-b="${b}" value="${J[a*4+b]}" ${dis} aria-label="J ${LBL[a]}-${LBL[b]}"></td>`;
+      }
+      html += "</tr>";
+    }
+    jt.innerHTML = html;
+  }
+  jt.addEventListener("input", e => {
+    const el = e.target; if (!el.dataset.a) return;
+    const a = +el.dataset.a, b = +el.dataset.b, v = parseFloat(el.value);
+    if (isNaN(v)) return;
+    J[a*4+b] = v; J[b*4+a] = v;
+    const mirror = jt.querySelector(`input[data-a="${b}"][data-b="${a}"]`); if (mirror && mirror !== el) mirror.value = v;
+    document.getElementById("preset").value = "custom";
+  });
+  document.getElementById("preset").onchange = e => { const p = PRESETS[e.target.value]; if (p){ setJ(p); buildTable(); } };
+
+  setJ(PRESETS.layers); buildTable();
+  init();
+  window.addEventListener("resize", drawChart);
+})();
+</script>
+</body>
+</html>
